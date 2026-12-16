@@ -1,0 +1,33 @@
+name: Watch ASU seats
+on:
+  schedule:
+    - cron: "*/30 * * * *"   # starts a new watcher if one isn't already running
+  workflow_dispatch:
+# Only one watcher at a time. A new scheduled run waits and takes over as soon
+# as the current one finishes, so checking is close to continuous.
+concurrency:
+  group: seat-watcher
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350        # GitHub's hard limit is 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: seen_open.json
+          key: seen-${{ github.run_id }}
+          restore-keys: seen-
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Check every 30 seconds for 5h40m, then exit so the next run takes over.
+      - run: python watch_seats.py --loop 30 --for 20400
+        env:
+          ASU_TERM: ${{ secrets.ASU_TERM }}
+          ASU_CLASSES: ${{ secrets.ASU_CLASSES }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
