@@ -67,13 +67,15 @@ def notify(subject, body):
 
 def check_once():
     term = os.environ["ASU_TERM"]
-    wanted = [x for x in os.environ["ASU_CLASSES"].split(",") if x.strip()]
+    wanted = [(x.strip(), "open") for x in os.environ.get("ASU_CLASSES", "").split(",") if x.strip()]
+    wanted += [(x.strip(), "low") for x in os.environ.get("ASU_MAYBE_CLASSES", "").split(",") if x.strip()]
+    limit = int(os.environ.get("ASU_MAYBE_LIMIT") or 6)
     try:
         seen = set(json.load(open(STATE_FILE)))
     except Exception:
         seen = set()
-    now_open = set()
-    for item in wanted:
+    now_flagged = set()
+    for item, mode in wanted:
         try:
             classes, item = fetch(term, item)
         except Exception as e:
@@ -88,15 +90,23 @@ def check_once():
                 continue
             open_seats, cap = seats(c)
             name = f"{clas.get('SUBJECT','')} {clas.get('CATALOGNBR','')} #{nbr}"
+            title = clas.get("TITLE", "")
+            link = f"https://go.oasis.asu.edu/addclass/?STRM={term}&ASU_CLASS_NBR={nbr}"
             log(f"{name}: {open_seats} open of {cap}")
-            if open_seats > 0:
-                now_open.add(tag(nbr))
-                if tag(nbr) not in seen:
+            if mode == "open" and open_seats > 0:
+                key = tag(nbr)
+                now_flagged.add(key)
+                if key not in seen:
                     notify(f"Seat open: {name}",
-                           f"{name} ({clas.get('TITLE','')}) has {open_seats} open seat(s) of {cap}.\n"
-                           f"Register now: https://go.oasis.asu.edu/addclass/?STRM={term}&ASU_CLASS_NBR={nbr}")
-    json.dump(sorted(now_open), open(STATE_FILE, "w"))
-    print(f"{time.strftime('%H:%M:%S')} checked {len(wanted)} class(es); {len(now_open)} open.")
+                           f"{name} ({title}) has {open_seats} open seat(s) of {cap}.\nRegister now: {link}")
+            elif mode == "low" and open_seats < limit:
+                key = tag("low:" + nbr)
+                now_flagged.add(key)
+                if key not in seen:
+                    notify(f"Filling up: {name}",
+                           f"{name} ({title}) is down to {open_seats} open seat(s) of {cap}.\nAdd it before it fills: {link}")
+    json.dump(sorted(now_flagged), open(STATE_FILE, "w"))
+    print(f"{time.strftime('%H:%M:%S')} checked {len(wanted)} class(es); {len(now_flagged)} flagged.")
 
 
 if __name__ == "__main__":
