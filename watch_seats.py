@@ -51,7 +51,7 @@ def notify(subject, body, email=True):
         try:
             urllib.request.urlopen(req, timeout=30)
         except Exception as e:
-            print(f"Phone notification failed ({type(e).__name__})", file=sys.stderr)
+            print(f"Phone notification failed ({type(e).__name__} {getattr(e, 'code', '')})", file=sys.stderr)
     to, user, pw = (os.environ.get(k) for k in ("ALERT_EMAIL", "SMTP_USER", "SMTP_PASS"))
     if email and to and user and pw:
         msg = EmailMessage()
