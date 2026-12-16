@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python watch_seats.py --loop 30 --for 20400
+      - run: python -u watch_seats.py --loop 30 --for 20400
         env:
           ASU_TERM: ${{ secrets.ASU_TERM }}
           ASU_CLASSES: ${{ secrets.ASU_CLASSES }}
