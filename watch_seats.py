@@ -1,28 +1,8 @@
-#!/usr/bin/env python3
-"""ASU open-seat watcher.
-
-Checks the same API that https://catalog.apps.asu.edu/catalog/classes uses and
-sends an alert (email and/or phone push) when a watched class has open seats.
-
-Configure with environment variables (GitHub Actions secrets work great):
-  ASU_TERM        Term code, e.g. 2271 = Spring 2027 (2 + YY + 1 spring / 4 summer / 7 fall)
-  ASU_CLASSES     Comma-separated list. Each item is either a 5-digit class
-                  number (e.g. 12345) or SUBJECT NUMBER (e.g. "CSE 230").
-  ALERT_EMAIL     Address to email (optional)
-  SMTP_USER       Gmail address that sends the email (optional)
-  SMTP_PASS       Gmail App Password for SMTP_USER (optional)
-  NTFY_TOPIC      ntfy.sh topic name for instant phone push (optional)
-
-Run once:      python watch_seats.py
-Run forever:   python watch_seats.py --loop 30     (checks every 30 seconds)
-"""
 import hashlib, json, os, smtplib, ssl, sys, time, urllib.parse, urllib.request
 from email.message import EmailMessage
 
 API = "https://eadvs-cscc-catalog-api.apps.asu.edu/catalog-microservices/api/v1/search/classes"
 STATE_FILE = os.environ.get("STATE_FILE", "seen_open.json")
-# Logs on a public GitHub repo are visible to anyone, so by default nothing that
-# identifies your classes, email or topic is printed. Set VERBOSE=1 to see details locally.
 VERBOSE = os.environ.get("VERBOSE") == "1"
 
 
@@ -32,7 +12,6 @@ def log(msg):
 
 
 def tag(nbr):
-    """Opaque id so the saved state file never contains real class numbers."""
     return hashlib.sha256(("asu-seat:" + nbr).encode()).hexdigest()[:16]
 
 
@@ -41,14 +20,14 @@ def fetch(term, item):
               "promod": "F", "searchType": "all", "term": term}
     item = item.strip()
     if item.isdigit():
-        params["keywords"] = item           # class number search
+        params["keywords"] = item
     else:
         subj, num = item.replace("-", " ").split()
         params["subject"], params["catalogNbr"] = subj.upper(), num
     req = urllib.request.Request(API + "?" + urllib.parse.urlencode(params), headers={
-        "Authorization": "Bearer null",       # the public site sends this too
+        "Authorization": "Bearer null",
         "Accept": "application/json",
-        "User-Agent": "Mozilla/5.0 (seat-watcher)",
+        "User-Agent": "Mozilla/5.0",
     })
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.load(r).get("classes", []), item
@@ -112,7 +91,7 @@ def check_once():
             log(f"{name}: {open_seats} open of {cap}")
             if open_seats > 0:
                 now_open.add(tag(nbr))
-                if tag(nbr) not in seen:   # alert only when it newly opens
+                if tag(nbr) not in seen:
                     notify(f"Seat open: {name}",
                            f"{name} ({clas.get('TITLE','')}) has {open_seats} open seat(s) of {cap}.\n"
                            f"Register now: https://go.oasis.asu.edu/addclass/?STRM={term}&ASU_CLASS_NBR={nbr}")
@@ -121,8 +100,6 @@ def check_once():
 
 
 if __name__ == "__main__":
-    # --loop SECONDS [--for SECONDS]: keep checking every SECONDS, optionally stopping
-    # after a total run time (used on GitHub, whose jobs can run at most 6 hours).
     args = sys.argv[1:]
     if "--loop" in args:
         every = int(args[args.index("--loop") + 1])
