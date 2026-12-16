@@ -41,7 +41,7 @@ def seats(c):
     return int(cap or 0) - int(tot or 0), int(cap or 0)
 
 
-def notify(subject, body):
+def notify(subject, body, email=True):
     log(f"ALERT: {subject}\n{body}")
     topic = os.environ.get("NTFY_TOPIC")
     if topic:
@@ -53,7 +53,7 @@ def notify(subject, body):
         except Exception as e:
             print(f"Phone notification failed ({type(e).__name__})", file=sys.stderr)
     to, user, pw = (os.environ.get(k) for k in ("ALERT_EMAIL", "SMTP_USER", "SMTP_PASS"))
-    if to and user and pw:
+    if email and to and user and pw:
         msg = EmailMessage()
         msg["Subject"], msg["From"], msg["To"] = subject, user, to
         msg.set_content(body)
@@ -79,13 +79,16 @@ def check_once():
         seen = {}
     now_flagged = {}
 
+    max_emails = int(os.environ.get("ALERT_EMAIL_MAX") or 3)
+
     def due(key, n):
         last = seen.get(key) or {}
         if last and last.get("n") == n and time.time() - last.get("t", 0) < repeat:
             now_flagged[key] = last
-            return False
-        now_flagged[key] = {"n": n, "t": time.time()}
-        return True
+            return None
+        sent = last.get("e", 0)
+        now_flagged[key] = {"n": n, "t": time.time(), "e": min(sent + 1, max_emails)}
+        return sent < max_emails
 
     for item, mode in wanted:
         try:
@@ -106,13 +109,15 @@ def check_once():
             link = f"https://go.oasis.asu.edu/addclass/?STRM={term}&ASU_CLASS_NBR={nbr}"
             log(f"{name}: {open_seats} open of {cap}")
             if mode == "open" and open_seats > 0:
-                if due(tag(nbr), open_seats):
+                send = due(tag(nbr), open_seats)
+                if send is not None:
                     notify(f"Seat open: {name}",
-                           f"{name} ({title}) has {open_seats} open seat(s) of {cap}.\nRegister now: {link}")
+                           f"{name} ({title}) has {open_seats} open seat(s) of {cap}.\nRegister now: {link}", send)
             elif mode == "low" and open_seats < limit:
-                if due(tag("low:" + nbr), open_seats):
+                send = due(tag("low:" + nbr), open_seats)
+                if send is not None:
                     notify(f"Filling up: {name}",
-                           f"{name} ({title}) is down to {open_seats} open seat(s) of {cap}.\nAdd it before it fills: {link}")
+                           f"{name} ({title}) is down to {open_seats} open seat(s) of {cap}.\nAdd it before it fills: {link}", send)
     json.dump(now_flagged, open(STATE_FILE, "w"))
     print(f"{time.strftime('%H:%M:%S')} checked {len(wanted)} class(es); {len(now_flagged)} flagged.")
 
