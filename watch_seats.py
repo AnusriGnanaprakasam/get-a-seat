@@ -41,15 +41,17 @@ def seats(c):
     return int(cap or 0) - int(tot or 0), int(cap or 0)
 
 
-def send_ntfy(title, body):
+def send_ntfy(title, body, priority="urgent"):
     topic = os.environ.get("NTFY_TOPIC")
     if not topic:
+        print("No NTFY_TOPIC secret set", file=sys.stderr)
         return
     req = urllib.request.Request(f"https://ntfy.sh/{topic}", data=body.encode(),
-                                 headers={"Title": title, "Priority": "urgent",
+                                 headers={"Title": title, "Priority": priority,
                                           "Click": "https://catalog.apps.asu.edu/catalog/classes"})
     try:
         urllib.request.urlopen(req, timeout=30)
+        print("Phone notification sent")
     except Exception as e:
         print(f"Phone notification failed ({type(e).__name__} {getattr(e, 'code', '')})", file=sys.stderr)
 
@@ -138,6 +140,7 @@ def check_once():
 if __name__ == "__main__":
     args = sys.argv[1:]
     if "--loop" in args:
+        send_ntfy("Watcher started", "Checking your classes every 30 seconds.", "low")
         every = int(args[args.index("--loop") + 1])
         stop_at = time.time() + int(args[args.index("--for") + 1]) if "--for" in args else None
         while stop_at is None or time.time() < stop_at:
