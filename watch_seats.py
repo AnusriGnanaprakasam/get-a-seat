@@ -70,11 +70,23 @@ def check_once():
     wanted = [(x.strip(), "open") for x in os.environ.get("ASU_CLASSES", "").split(",") if x.strip()]
     wanted += [(x.strip(), "low") for x in os.environ.get("ASU_MAYBE_CLASSES", "").split(",") if x.strip()]
     limit = int(os.environ.get("ASU_MAYBE_LIMIT") or 6)
+    repeat = float(os.environ.get("ALERT_REPEAT_MINUTES") or 10) * 60
     try:
-        seen = set(json.load(open(STATE_FILE)))
+        seen = json.load(open(STATE_FILE))
+        if not isinstance(seen, dict):
+            seen = {}
     except Exception:
-        seen = set()
-    now_flagged = set()
+        seen = {}
+    now_flagged = {}
+
+    def due(key, n):
+        last = seen.get(key) or {}
+        if last and last.get("n") == n and time.time() - last.get("t", 0) < repeat:
+            now_flagged[key] = last
+            return False
+        now_flagged[key] = {"n": n, "t": time.time()}
+        return True
+
     for item, mode in wanted:
         try:
             classes, item = fetch(term, item)
@@ -94,18 +106,14 @@ def check_once():
             link = f"https://go.oasis.asu.edu/addclass/?STRM={term}&ASU_CLASS_NBR={nbr}"
             log(f"{name}: {open_seats} open of {cap}")
             if mode == "open" and open_seats > 0:
-                key = tag(nbr)
-                now_flagged.add(key)
-                if key not in seen:
+                if due(tag(nbr), open_seats):
                     notify(f"Seat open: {name}",
                            f"{name} ({title}) has {open_seats} open seat(s) of {cap}.\nRegister now: {link}")
             elif mode == "low" and open_seats < limit:
-                key = tag("low:" + nbr)
-                now_flagged.add(key)
-                if key not in seen:
+                if due(tag("low:" + nbr), open_seats):
                     notify(f"Filling up: {name}",
                            f"{name} ({title}) is down to {open_seats} open seat(s) of {cap}.\nAdd it before it fills: {link}")
-    json.dump(sorted(now_flagged), open(STATE_FILE, "w"))
+    json.dump(now_flagged, open(STATE_FILE, "w"))
     print(f"{time.strftime('%H:%M:%S')} checked {len(wanted)} class(es); {len(now_flagged)} flagged.")
 
 

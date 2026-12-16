@@ -26,6 +26,7 @@ jobs:
           ASU_CLASSES: ${{ secrets.ASU_CLASSES }}
           ASU_MAYBE_CLASSES: ${{ secrets.ASU_MAYBE_CLASSES }}
           ASU_MAYBE_LIMIT: ${{ secrets.ASU_MAYBE_LIMIT }}
+          ALERT_REPEAT_MINUTES: ${{ secrets.ALERT_REPEAT_MINUTES }}
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
