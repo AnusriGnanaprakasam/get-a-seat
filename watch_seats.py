@@ -41,28 +41,32 @@ def seats(c):
     return int(cap or 0) - int(tot or 0), int(cap or 0)
 
 
-def notify(subject, body, email=True):
-    log(f"ALERT: {subject}\n{body}")
+def send_ntfy(title, body):
     topic = os.environ.get("NTFY_TOPIC")
-    if topic:
-        req = urllib.request.Request(f"https://ntfy.sh/{topic}", data=body.encode(),
-                                     headers={"Title": subject, "Priority": "urgent",
-                                              "Click": "https://catalog.apps.asu.edu/catalog/classes"})
-        try:
-            urllib.request.urlopen(req, timeout=30)
-        except Exception as e:
-            print(f"Phone notification failed ({type(e).__name__} {getattr(e, 'code', '')})", file=sys.stderr)
+    if not topic:
+        return
+    req = urllib.request.Request(f"https://ntfy.sh/{topic}", data=body.encode(),
+                                 headers={"Title": title, "Priority": "urgent",
+                                          "Click": "https://catalog.apps.asu.edu/catalog/classes"})
+    try:
+        urllib.request.urlopen(req, timeout=30)
+    except Exception as e:
+        print(f"Phone notification failed ({type(e).__name__} {getattr(e, 'code', '')})", file=sys.stderr)
+
+
+def send_email(subject, body):
     to, user, pw = (os.environ.get(k) for k in ("ALERT_EMAIL", "SMTP_USER", "SMTP_PASS"))
-    if email and to and user and pw:
-        msg = EmailMessage()
-        msg["Subject"], msg["From"], msg["To"] = subject, user, to
-        msg.set_content(body)
-        try:
-            with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ssl.create_default_context()) as s:
-                s.login(user, pw)
-                s.send_message(msg)
-        except Exception as e:
-            print(f"Email failed ({type(e).__name__}); check the Gmail App Password", file=sys.stderr)
+    if not (to and user and pw):
+        return
+    msg = EmailMessage()
+    msg["Subject"], msg["From"], msg["To"] = subject, user, to
+    msg.set_content(body)
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ssl.create_default_context()) as s:
+            s.login(user, pw)
+            s.send_message(msg)
+    except Exception as e:
+        print(f"Email failed ({type(e).__name__}); check the Gmail App Password", file=sys.stderr)
 
 
 def check_once():
@@ -71,30 +75,21 @@ def check_once():
     wanted += [(x.strip(), "low") for x in os.environ.get("ASU_MAYBE_CLASSES", "").split(",") if x.strip()]
     limit = int(os.environ.get("ASU_MAYBE_LIMIT") or 6)
     repeat = float(os.environ.get("ALERT_REPEAT_MINUTES") or 10) * 60
+    max_emails = int(os.environ.get("ALERT_EMAIL_MAX") or 3)
     try:
         seen = json.load(open(STATE_FILE))
         if not isinstance(seen, dict):
             seen = {}
     except Exception:
         seen = {}
-    now_flagged = {}
-
-    max_emails = int(os.environ.get("ALERT_EMAIL_MAX") or 3)
-
-    def due(key, n):
-        last = seen.get(key) or {}
-        if last and last.get("n") == n and time.time() - last.get("t", 0) < repeat:
-            now_flagged[key] = last
-            return None
-        sent = last.get("e", 0)
-        now_flagged[key] = {"n": n, "t": time.time(), "e": min(sent + 1, max_emails)}
-        return sent < max_emails
-
+    state = {}
+    lines = []
     for item, mode in wanted:
         try:
             classes, item = fetch(term, item)
         except Exception as e:
             print(f"A class check failed ({type(e).__name__})" + (f": {item}: {e}" if VERBOSE else ""), file=sys.stderr)
+            state.update({k: v for k, v in seen.items() if k != "_ntfy"})
             continue
         if not classes:
             print("A watched class returned no sections" + (f": {item}" if VERBOSE else ""))
@@ -109,17 +104,35 @@ def check_once():
             link = f"https://go.oasis.asu.edu/addclass/?STRM={term}&ASU_CLASS_NBR={nbr}"
             log(f"{name}: {open_seats} open of {cap}")
             if mode == "open" and open_seats > 0:
-                send = due(tag(nbr), open_seats)
-                if send is not None:
-                    notify(f"Seat open: {name}",
-                           f"{name} ({title}) has {open_seats} open seat(s) of {cap}.\nRegister now: {link}", send)
+                key, subject = tag(nbr), f"Seat open: {name}"
+                text = f"OPEN {name}: {open_seats}/{cap} seats"
+                body = f"{name} ({title}) has {open_seats} open seat(s) of {cap}.\nRegister now: {link}"
             elif mode == "low" and open_seats < limit:
-                send = due(tag("low:" + nbr), open_seats)
-                if send is not None:
-                    notify(f"Filling up: {name}",
-                           f"{name} ({title}) is down to {open_seats} open seat(s) of {cap}.\nAdd it before it fills: {link}", send)
-    json.dump(now_flagged, open(STATE_FILE, "w"))
-    print(f"{time.strftime('%H:%M:%S')} checked {len(wanted)} class(es); {len(now_flagged)} flagged.")
+                key, subject = tag("low:" + nbr), f"Filling up: {name}"
+                text = f"LOW {name}: {open_seats}/{cap} seats left"
+                body = f"{name} ({title}) is down to {open_seats} open seat(s) of {cap}.\nAdd it before it fills: {link}"
+            else:
+                continue
+            lines.append(text)
+            last = seen.get(key) or {}
+            entry = {"n": open_seats, "t": last.get("t", 0), "e": last.get("e", 0)}
+            if last.get("n") != open_seats or time.time() - entry["t"] >= repeat:
+                if entry["e"] < max_emails:
+                    send_email(subject, body)
+                    entry["e"] += 1
+                entry["t"] = time.time()
+            state[key] = entry
+
+    last = seen.get("_ntfy") or {}
+    sig = "\n".join(lines)
+    if lines and (last.get("sig") != sig or time.time() - last.get("t", 0) >= repeat):
+        title = f"{len(lines)} class(es) to act on" if len(lines) > 1 else lines[0].split(":")[0]
+        send_ntfy(title, sig + "\n\nOpen: https://catalog.apps.asu.edu/catalog/classes")
+        last = {"sig": sig, "t": time.time()}
+    if lines:
+        state["_ntfy"] = last
+    json.dump(state, open(STATE_FILE, "w"))
+    print(f"{time.strftime('%H:%M:%S')} checked {len(wanted)} class(es); {len(lines)} flagged.")
 
 
 if __name__ == "__main__":
