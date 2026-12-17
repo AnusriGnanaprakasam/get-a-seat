@@ -140,10 +140,19 @@ def check_once():
 if __name__ == "__main__":
     args = sys.argv[1:]
     if "--loop" in args:
-        send_ntfy("Watcher started", "Checking your classes every 30 seconds.", "low")
         every = int(args[args.index("--loop") + 1])
+        def heartbeat(title):
+            main = ", ".join(x.strip() for x in os.environ.get("ASU_CLASSES", "").split(",") if x.strip()) or "none"
+            maybe = ", ".join(x.strip() for x in os.environ.get("ASU_MAYBE_CLASSES", "").split(",") if x.strip()) or "none"
+            send_ntfy(title, f"Checking every {every} seconds.\nOpen-seat list: {main}\nMaybe list: {maybe}", "low")
+        heartbeat("Watcher started")
+        beat_every = float(os.environ.get("HEARTBEAT_HOURS") or 5) * 3600
+        next_beat = time.time() + beat_every
         stop_at = time.time() + int(args[args.index("--for") + 1]) if "--for" in args else None
         while stop_at is None or time.time() < stop_at:
+            if time.time() >= next_beat:
+                heartbeat("Watcher still alive")
+                next_beat += beat_every
             try:
                 check_once()
             except Exception as e:
